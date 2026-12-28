@@ -1,0 +1,129 @@
+namespace KittenClaws.Api.Repositories;
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Amazon.DynamoDBv2;
+using Amazon.DynamoDBv2.Model;
+using KittenClaws.Api.Entities;
+using KittenClaws.Api.Interfaces;
+using KittenClaws.Api.Utils;
+
+public class DynamoDocumentStore<T>(IAmazonDynamoDB client, string tableName) : IDocumentStore<T> where T : BaseEntity, new()
+{
+    public Task<T?> GetAsync(string id, CancellationToken ct = default) =>
+        ReadAsync(id, consistentRead: false, ct);
+
+    private async Task<T?> ReadAsync(string id, bool consistentRead, CancellationToken ct)
+    {
+        var response = await client.GetItemAsync(new GetItemRequest
+        {
+            TableName = tableName,
+            ConsistentRead = consistentRead,
+            Key = new Dictionary<string, AttributeValue> { { "id", new AttributeValue { S = id } } },
+        }, ct);
+
+        return response.Item is { Count: > 0 } ? FromItem(response.Item) : null;
+    }
+
+    public async Task<IReadOnlyList<T>> GetLiveListAsync(int limit, CancellationToken ct = default)
+    {
+        var results = new List<T>();
+        Dictionary<string, AttributeValue>? lastEvaluatedKey = null;
+
+        // A scan's Limit counts items before the isDeleted filter, so page until enough are found.
+        do
+        {
+            var response = await client.ScanAsync(new ScanRequest
+            {
+                TableName = tableName,
+                FilterExpression = "isDeleted = :isDeleted",
+                ExpressionAttributeValues = new Dictionary<string, AttributeValue> { { ":isDeleted", new AttributeValue { BOOL = false } } },
+                ExclusiveStartKey = lastEvaluatedKey,
+                Limit = limit - results.Count,
+            }, ct);
+
+            results.AddRange((response.Items ?? []).Select(FromItem));
+            lastEvaluatedKey = response.LastEvaluatedKey is { Count: > 0 } ? response.LastEvaluatedKey : null;
+        } while (lastEvaluatedKey != null && results.Count < limit);
+
+        return results;
+    }
+
+    public Task CreateAsync(T item, CancellationToken ct = default) =>
+        client.PutItemAsync(new PutItemRequest
+        {
+            TableName = tableName,
+            Item = ToItem(item),
+            ConditionExpression = "attribute_not_exists(id)",
+        }, ct);
+
+    public async Task<T?> UpdateAsync(string id, Action<T> change, CancellationToken ct = default)
+    {
+        var item = await ReadAsync(id, consistentRead: true, ct);
+        if (item == null)
+        {
+            return null;
+        }
+
+        var version = item.UpdatedTimestamp;
+        change(item);
+        // The timestamp doubles as the version, even for two writes in one millisecond.
+        if (string.CompareOrdinal(item.UpdatedTimestamp, version) <= 0)
+        {
+            var previous = DateTime.Parse(version, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+            item.UpdatedTimestamp = Timestamps.Format(previous.AddMilliseconds(1));
+        }
+        await client.PutItemAsync(new PutItemRequest
+        {
+            TableName = tableName,
+            Item = ToItem(item),
+            ConditionExpression = "updatedTimestamp = :version AND isDeleted = :live",
+            ExpressionAttributeValues = new Dictionary<string, AttributeValue>
+            {
+                { ":version", new AttributeValue { S = version } },
+                { ":live", new AttributeValue { BOOL = false } },
+            },
+        }, ct);
+        return item;
+    }
+
+    private static Dictionary<string, AttributeValue> ToItem(T entity)
+    {
+        var item = new Dictionary<string, AttributeValue>
+        {
+            { "id", new AttributeValue { S = entity.Id } },
+            { "isDeleted", new AttributeValue { BOOL = entity.IsDeleted } },
+            { "createdTimestamp", new AttributeValue { S = entity.CreatedTimestamp } },
+            { "updatedTimestamp", new AttributeValue { S = entity.UpdatedTimestamp } },
+        };
+        if (entity.CreatedBy != null)
+        {
+            item["createdBy"] = new AttributeValue { S = entity.CreatedBy };
+        }
+        if (entity.UpdatedBy != null)
+        {
+            item["updatedBy"] = new AttributeValue { S = entity.UpdatedBy };
+        }
+        entity.WriteAttributes(item);
+        return item;
+    }
+
+    private static T FromItem(Dictionary<string, AttributeValue> item)
+    {
+        var entity = new T
+        {
+            Id = item.TryGetValue("id", out var id) ? id.S : string.Empty,
+            IsDeleted = item.TryGetValue("isDeleted", out var isDeleted) && isDeleted.BOOL == true,
+            CreatedTimestamp = item.TryGetValue("createdTimestamp", out var createdTimestamp) ? createdTimestamp.S : string.Empty,
+            UpdatedTimestamp = item.TryGetValue("updatedTimestamp", out var updatedTimestamp) ? updatedTimestamp.S : string.Empty,
+            CreatedBy = item.TryGetValue("createdBy", out var createdBy) ? createdBy.S : null,
+            UpdatedBy = item.TryGetValue("updatedBy", out var updatedBy) ? updatedBy.S : null,
+        };
+        entity.ReadAttributes(item);
+        return entity;
+    }
+}
