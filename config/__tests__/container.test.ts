@@ -1,0 +1,58 @@
+import { describe, it, expect } from '@jest/globals';
+import { DefaultAzureCredential } from '@azure/identity';
+import {
+    catController,
+    dogController,
+    cosmosClientOptions,
+    cosmosConnectionPolicy,
+} from '@config/container';
+import {
+    CatController,
+    DogController,
+} from '@controllers';
+import { DATABASE_ATTEMPT_TIMEOUT_MS, DATABASE_DEADLINE_MS } from '@utils';
+
+describe('container', () => {
+    it('should resolve CatController with its dependencies', () => {
+        expect(catController).toBeInstanceOf(CatController);
+    });
+    it('should resolve DogController with its dependencies', () => {
+        expect(dogController).toBeInstanceOf(DogController);
+    });
+
+    it('should cap database client timeouts and retries', () => {
+        expect(DATABASE_DEADLINE_MS).toBeLessThan(10000);
+        expect(cosmosConnectionPolicy.requestTimeout).toEqual(DATABASE_ATTEMPT_TIMEOUT_MS);
+        expect(cosmosConnectionPolicy.retryOptions.maxWaitTimeInSeconds * 1000).toBeLessThanOrEqual(DATABASE_DEADLINE_MS);
+    });
+
+    describe('cosmosClientOptions', () => {
+        const settings = (url: string, emulator: boolean) => ({ COSMOS_DB_URL: url, COSMOS_DB_KEY: 'key', COSMOS_DB_EMULATOR: emulator });
+
+        it('should configure the client as in production without the emulator flag', () => {
+            const options = cosmosClientOptions(settings('https://account.documents.azure.com:443/', false));
+
+            expect(options).toEqual({ endpoint: 'https://account.documents.azure.com:443/', key: 'key', connectionPolicy: cosmosConnectionPolicy });
+        });
+
+        it.each([undefined, ''])('should sign in with Microsoft Entra ID when the key is %p', (key) => {
+            const options = cosmosClientOptions({ ...settings('https://account.documents.azure.com:443/', false), COSMOS_DB_KEY: key });
+
+            expect(options).toEqual({
+                endpoint: 'https://account.documents.azure.com:443/',
+                aadCredentials: expect.any(DefaultAzureCredential),
+                connectionPolicy: cosmosConnectionPolicy,
+            });
+            expect(options).not.toHaveProperty('key');
+        });
+
+        it.each(['http', 'https'])('should keep the %s emulator endpoint and default transport', (protocol) => {
+            const url = `${protocol}://localhost:8081/`;
+            const options = cosmosClientOptions(settings(url, true));
+
+            expect(options.endpoint).toBe(url);
+            expect(options.connectionPolicy).toEqual({ ...cosmosConnectionPolicy, enableEndpointDiscovery: false });
+            expect(options.agent).toBeUndefined();
+        });
+    });
+});

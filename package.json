@@ -1,0 +1,57 @@
+{
+  "name": "kittenclaws",
+  "version": "1.0.0",
+  "description": "Kitties got claws...beware",
+  "packageManager": "yarn@4.19.0",
+  "type": "module",
+  "main": "dist/functions/*.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc && tsc-alias",
+    "start": "func start --typescript",
+    "emulator:up": "docker compose up -d --wait",
+    "emulator:seed": "rm -rf dist-scripts && tsc -p tsconfig.scripts.json && tsc-alias -p tsconfig.scripts.json && DOTENV_CONFIG_PATH=.env.emulator DOTENV_CONFIG_OVERRIDE=true node dist-scripts/scripts/bootstrapEmulator.js",
+    "emulator:down": "docker compose down -v",
+    "emulator:logs": "docker compose logs -f",
+    "start:emulator": "yarn build && DOTENV_CONFIG_PATH=.env.emulator DOTENV_CONFIG_OVERRIDE=true func start --typescript",
+    "test:unit": "NODE_OPTIONS=--experimental-vm-modules jest --verbose --coverage",
+    "lint": "eslint .",
+    "format": "eslint --fix . && prettier --write .",
+    "audit": "yarn npm audit --severity moderate"
+  },
+  "dependencies": {
+    "@azure/cosmos": "^4.10.4",
+    "@azure/functions": "^4.17.1",
+    "@azure/identity": "^4.14.1",
+    "@azure/monitor-opentelemetry-exporter": "^1.0.0-beta.45",
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/api-logs": "^0.222.0",
+    "@opentelemetry/context-async-hooks": "^2.11.0",
+    "@opentelemetry/core": "^2.11.0",
+    "@opentelemetry/exporter-logs-otlp-proto": "^0.222.0",
+    "@opentelemetry/resources": "^2.11.0",
+    "@opentelemetry/sdk-logs": "^0.222.0",
+    "dotenv": "^18.0.10",
+    "inversify": "^8.3.1",
+    "reflect-metadata": "^0.2.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@jest/globals": "^30.5.2",
+    "@types/node": "^22.20.8",
+    "azure-functions-core-tools": "^4.17.0",
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "jest": "^30.5.2",
+    "prettier": "^3.10.3",
+    "ts-jest": "^29.4.15",
+    "tsc-alias": "^1.9.12",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0"
+  },
+  "author": "Sir Meowsalots",
+  "license": "ISC"
+}
