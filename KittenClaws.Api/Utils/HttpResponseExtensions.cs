@@ -1,0 +1,18 @@
+namespace KittenClaws.Api.Utils;
+
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
+
+public static class HttpResponseExtensions
+{
+    public static async Task WriteJsonAsync(this HttpResponse response, int statusCode, object body)
+    {
+        response.StatusCode = statusCode;
+        response.ContentType = "application/json";
+        // The database deadline can expire while OnStarting flushes logs after a successful write.
+        await response.WriteAsync(Json.Serialize(body), response.HttpContext.RequestAborted);
+    }
+
+    public static Task WriteErrorAsync(this HttpResponse response, int statusCode, string message) =>
+        response.WriteJsonAsync(statusCode, new BaseError { ErrorMessage = message });
+}
